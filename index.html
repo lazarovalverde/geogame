@@ -156,6 +156,12 @@ h1, h2, p { margin: 0; }
 .lakes { fill: var(--lake); stroke: var(--river); stroke-width: .8px; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
 .rivers { fill: none; stroke: var(--river); stroke-width: 1.3px; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
 .borders { fill: none; stroke: #FFFFFF; stroke-opacity: .4; stroke-width: .6px; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
+.pick { display: flex; flex-wrap: wrap; gap: 8px 12px; justify-content: space-between; }
+.modes { display: flex; gap: 6px; }
+.ans { margin: 0 0 8px; }
+.ans input { width: 100%; min-height: 46px; padding: 0 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); color: var(--ink); font: inherit; font-size: 17px; }
+.ans input:focus-visible { outline: 3px solid var(--focus); outline-offset: 1px; }
+.ans input:disabled { opacity: .7; }
 .maps { display: flex; gap: 6px; }
 .chip.tab { min-height: 38px; padding: 6px 16px; font-size: 14px; font-weight: 600; }
 .regions {
@@ -214,7 +220,7 @@ h1, h2, p { margin: 0; }
       </div>
       <button class="btn" id="btnSet" type="button" aria-expanded="false" aria-controls="settings">Filtros</button>
     </div>
-    <nav class="maps" id="maps" aria-label="Elegir mapa"></nav>
+    <div class="pick"><nav class="maps" id="maps" aria-label="Elegir mapa"></nav><div class="modes" id="modes" role="group" aria-label="Modo de estudio"></div></div>
     <section class="settings" id="settings" hidden aria-label="Filtros de la ronda">
       <fieldset>
         <legend>Qué practicar <button class="link" type="button" id="typesAll">Todos</button></legend>
@@ -238,6 +244,7 @@ h1, h2, p { margin: 0; }
   <section class="card" id="card" aria-live="polite">
     <div class="eyebrow"><span id="qType">Río</span><span class="cont" id="qCont" hidden></span></div>
     <h1 class="name" id="qName">Nilo</h1>
+    <form class="ans" id="ansForm" hidden autocomplete="off"><input id="ans" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="done" placeholder="Escribe el nombre" aria-label="Nombre de lo marcado en el mapa"></form>
     <div class="prog"><span id="qNum">1 / 1</span><span class="bar-track"><i id="barFill"></i></span></div>
     <p class="result" id="result" role="status"></p>
   </section>
@@ -528,7 +535,7 @@ h1, h2, p { margin: 0; }
     apply();
     btnMain.disabled = false; btnMain.textContent = 'Comprobar';
   }
-  function drawReveal(it, res) {
+  function drawReveal(it, res, ask) {
     gReveal.replaceChildren(); gLine.replaceChildren(); revS = [];
     var T = tolKm(it);
     it.s.forEach(function (sh) {
@@ -539,7 +546,7 @@ h1, h2, p { margin: 0; }
         el('circle', { r: 14, class: 'ring tgt' }, g);
         el('circle', { r: 3.5, class: 'tgt-dot' }, g);
         revS.push({ g: g, x: PX(co[0]), y: PY(co[1]) });
-        el('ellipse', {
+        if (!ask) el('ellipse', {
           cx: PX(co[0]), cy: PY(co[1]),
           rx: T / (KM * Math.max(0.2, Math.cos(co[1] * RAD))) * M.k, ry: T / KM, class: 'tol'
         }, gReveal);
@@ -560,12 +567,14 @@ h1, h2, p { margin: 0; }
         }
       }
     });
+    if (!ask) {
     var a = anchorOf(it.s[res.si]);
-    var lg = el('g', {}, gReveal);
-    var tx = el('text', { y: -20, class: 'lab' }, lg);
-    tx.textContent = it.n;
-    revS.push({ g: lg, x: PX(a[0]), y: PY(a[1]) });
-    if (!res.ok && S.pin) {
+      var lg = el('g', {}, gReveal);
+      var tx = el('text', { y: -20, class: 'lab' }, lg);
+      tx.textContent = it.n;
+      revS.push({ g: lg, x: PX(a[0]), y: PY(a[1]) });
+    }
+    if (!ask && !res.ok && S.pin) {
       var x1 = PX(S.pin.lon), y1 = PY(S.pin.lat), x2 = PX(res.lon), y2 = PY(res.lat);
       if (Math.abs(x1 - x2) < M.W / 2) {
         el('line', { x1: x1, y1: y1, x2: x2, y2: y2, class: 'miss-halo' }, gLine);
@@ -592,7 +601,7 @@ h1, h2, p { margin: 0; }
   }
 
   /* ---------- Juego ---------- */
-  var S = { deck: [], i: 0, hit: 0, miss: 0, pin: null, phase: 'ask', done: false, roundMiss: [], hint: false,
+  var S = { mode: 'point', deck: [], i: 0, hit: 0, miss: 0, pin: null, phase: 'ask', done: false, roundMiss: [], hint: false,
             types: {}, conts: {} };
   var btnMain = $('btnMain');
 
@@ -623,22 +632,88 @@ h1, h2, p { margin: 0; }
     $('qType').textContent = TYPES[it.t][0];
     var qc = $('qCont');
     qc.hidden = !(S.hint && it.c); qc.textContent = CONTS[it.c] || '';
-    $('qName').textContent = it.n;
+    $('qName').textContent = S.mode === 'write' ? '¿Cómo se llama?' : it.n;
     $('qNum').textContent = (S.i + 1) + ' / ' + S.deck.length;
     $('barFill').style.width = (S.i / S.deck.length * 100) + '%';
     var rs = $('result'); rs.textContent = ''; rs.className = 'result';
+    var af = $('ansForm'), ai = $('ans');
+    af.hidden = S.mode !== 'write';
+    if (S.mode === 'write') {
+      ai.value = ''; ai.disabled = false;
+      btnMain.disabled = true; btnMain.textContent = 'Comprobar';
+      drawReveal(it, null, true);
+      var b = revealBounds(it), cxm = (b.x0 + b.x1) / 2, cym = (b.y0 + b.y1) / 2, f = 1.7;
+      var bb = { x0: cxm - (cxm - b.x0) * f, x1: cxm + (b.x1 - cxm) * f, y0: cym - (cym - b.y0) * f, y1: cym + (b.y1 - cym) * f };
+      var mw = M.W * 0.3; if (bb.x1 - bb.x0 < mw) { bb.x0 = cxm - mw / 2; bb.x1 = cxm + mw / 2; }
+      goTo(viewFor(bb, 1.0), instant);
+      if (!instant) { try { ai.focus({ preventScroll: true }); } catch (e) {} }
+      return;
+    }
     btnMain.disabled = true; btnMain.textContent = 'Toca el mapa para marcar';
     var key = (S.hint && it.c) ? (WORLD_HINT[it.n] ? 'world' : it.c) : M.home;
     goTo(viewFor(regionBounds(key)), instant);
   }
   function tapAt(cx, cy) {
-    if (S.phase !== 'ask' || S.done) return;
+    if (S.phase !== 'ask' || S.done || S.mode === 'write') return;
     var w = toWorld(cx, cy);
     if (w.x < 0 || w.x > M.W || w.y < 0 || w.y > M.H) return;
     var lon = LON(w.x), lat = LAT(w.y);
     setPin(lon, lat);
   }
+  var GEN = { de: 0, del: 0, la: 0, el: 0, los: 0, las: 0, y: 0, montes: 'm', monte: 'm', cordillera: 'm', sistema: 'm', macizo: 'm',
+    isla: 'i', islas: 'i', lago: 'l', lagos: 'l', rio: 'r', mar: 'a', oceano: 'o', golfo: 'g', cabo: 'c', peninsula: 'p', estrecho: 'e',
+    depresion: 'd', meseta: 's', llanura: 'u', desierto: 't', pico: 'k', gran: 0, valle: 0 };
+  function toks(x) {
+    var w = x.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9 ]+/g, ' ').split(/\s+/).filter(Boolean);
+    var core = [], gen = {};
+    w.forEach(function (t) { if (GEN.hasOwnProperty(t)) { if (GEN[t]) gen[GEN[t]] = 1; } else core.push(t); });
+    if (!core.length) { core = w.filter(function (t) { return !/^(de|del|la|el|los|las)$/.test(t); }); }
+    return { core: core.join(' '), gen: gen };
+  }
+  function lev(a, b) {
+    var p = [], i, j;
+    for (j = 0; j <= b.length; j++) p[j] = j;
+    for (i = 1; i <= a.length; i++) {
+      var prev = p[0]; p[0] = i;
+      for (j = 1; j <= b.length; j++) {
+        var t = p[j];
+        p[j] = Math.min(p[j] + 1, p[j - 1] + 1, prev + (a[i - 1] === b[j - 1] ? 0 : 1));
+        prev = t;
+      }
+    }
+    return p[b.length];
+  }
+  function matches(ans, name) {
+    var a = toks(ans), n = toks(name);
+    if (!a.core) return false;
+    var ga = Object.keys(a.gen), gn = Object.keys(n.gen);
+    if (ga.length && gn.length && !ga.some(function (g) { return n.gen[g]; })) return false;
+    if (a.core === n.core) return true;
+    return n.core.length >= 6 && lev(a.core, n.core) <= 1;
+  }
+  function checkWrite() {
+    var it = S.deck[S.i], ai = $('ans'), txt = ai.value.trim();
+    if (!txt) return;
+    var ok = matches(txt, it.n);
+    S.phase = 'reveal'; ai.disabled = true;
+    var rs = $('result');
+    if (ok) {
+      S.hit++; delete missed[it.n];
+      rs.textContent = '¡Correcto! ' + it.n + '.'; rs.className = 'result ok';
+    } else {
+      S.miss++; S.roundMiss.push(it); missed[it.n] = 1;
+      rs.textContent = 'No. Era: ' + it.n + '.'; rs.className = 'result bad';
+    }
+    saveMissed(); updateScore();
+    $('barFill').style.width = ((S.i + 1) / S.deck.length * 100) + '%';
+    drawReveal(it, { si: 0, ok: ok });
+    goTo(viewFor(revealBounds(it), 1.0));
+    btnMain.disabled = false;
+    btnMain.textContent = S.i + 1 >= S.deck.length ? 'Ver resultado' : 'Siguiente';
+    btnMain.focus({ preventScroll: true });
+  }
   function check() {
+    if (S.mode === 'write') { checkWrite(); return; }
     var it = S.deck[S.i], p = S.pin;
     if (!p) return;
     var r = nearest(it, p.lon, p.lat), tol = tolKm(it);
@@ -668,7 +743,7 @@ h1, h2, p { margin: 0; }
     if (S.i >= S.deck.length) showSummary(); else showQuestion(false);
   }
   function showSummary() {
-    S.done = true; S.phase = 'done';
+    S.done = true; S.phase = 'done'; $('ansForm').hidden = true;
     clearLayers();
     $('card').hidden = true; $('actions').hidden = true; $('summary').hidden = false;
     $('sumBig').innerHTML = S.hit + ' <span>de ' + S.deck.length + '</span>';
@@ -684,6 +759,21 @@ h1, h2, p { margin: 0; }
   }
   btnMain.addEventListener('click', function () {
     if (S.phase === 'ask') check(); else if (S.phase === 'reveal') next();
+  });
+  $('ansForm').addEventListener('submit', function (e) { e.preventDefault(); if (S.phase === 'ask') check(); });
+  $('ans').addEventListener('input', function () { if (S.phase === 'ask') btnMain.disabled = !$('ans').value.trim(); });
+  var modesBox = $('modes');
+  [['point', 'Señalar'], ['write', 'Escribir']].forEach(function (m) {
+    var b = document.createElement('button');
+    b.type = 'button'; b.className = 'chip tab'; b.textContent = m[1]; b.dataset.mode = m[0];
+    b.setAttribute('aria-pressed', m[0] === S.mode ? 'true' : 'false');
+    b.addEventListener('click', function () {
+      if (S.mode === m[0]) return;
+      S.mode = m[0];
+      Array.prototype.forEach.call(modesBox.children, function (x) { x.setAttribute('aria-pressed', x.dataset.mode === S.mode ? 'true' : 'false'); });
+      startRound(filtered());
+    });
+    modesBox.appendChild(b);
   });
   $('btnSumFails').addEventListener('click', function () { startRound(S.roundMiss); });
   $('btnSumNew').addEventListener('click', function () { startRound(filtered()); });
